@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flood Monitor IoT — Dashboard FloodLink v3</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #090e1a;
+      --card: #111827;
+      --card-alt: #0d1424;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --siaga: #38bdf8;
+      --aman: #22c55e;
+      --waspada: #f59e0b;
+      --bahaya: #ef4444;
+      --offline: #64748b;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+
+    header {
+      max-width: 1240px; margin: 0 auto 20px;
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between;
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px 22px;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.3);
+    }
+    h1 { margin: 0; font-size: 1.25rem; color: #fff; letter-spacing: 0.2px; }
+    .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+    .conn-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    input, select, button {
+      background: #1e293b; color: #fff; border: 1px solid #334155;
+      border-radius: 9px; padding: 8px 12px; font-size: 0.86rem;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--siaga); }
+    button { cursor: pointer; font-weight: 600; transition: 0.16s ease; }
+    button:hover { filter: brightness(1.14); transform: translateY(-1px); }
+    button:active { transform: translateY(0); }
+    .host-quick {
+      padding: 6px 9px; font-size: 0.78rem; background: #0f172a;
+      border-color: #334155; color: #cbd5e1;
+    }
+
+    .btn-primary { background: #0284c7; border-color: #0369a1; }
+    .btn-ok      { background: #16a34a; border-color: #15803d; }
+    .btn-warn    { background: #d97706; border-color: #b45309; }
+    .btn-danger  { background: #dc2626; border-color: #b91c1c; }
+    .btn-subtle  { background: #1e293b; border-color: #334155; color: #cbd5e1; }
+    .btn-active-mode { outline: 2px solid var(--siaga); background: #0369a1; }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 11px; border-radius: 999px;
+      font-size: 0.76rem; font-weight: 700; letter-spacing: 0.4px;
+    }
+    .b-SIAGA   { background: rgba(56,189,248,.16); color: var(--siaga);   border: 1px solid var(--siaga); }
+    .b-AMAN    { background: rgba(34,197,94,.16);  color: var(--aman);    border: 1px solid var(--aman); }
+    .b-WASPADA { background: rgba(245,158,11,.16); color: var(--waspada); border: 1px solid var(--waspada); }
+    .b-BAHAYA  { background: rgba(239,68,68,.18);  color: var(--bahaya);  border: 1px solid var(--bahaya); }
+    .b-OFFLINE { background: rgba(100,116,139,.18); color: var(--muted);  border: 1px solid var(--offline); }
+
+    .grid {
+      max-width: 1240px; margin: 0 auto;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(500px, 1fr)); gap: 20px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 16px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .badges-wrap { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+    .water-section { display: flex; gap: 18px; align-items: stretch; }
+    .tank {
+      width: 96px; min-height: 168px; border: 2px solid #334155; border-radius: 12px;
+      background: var(--card-alt); position: relative; overflow: hidden; flex-shrink: 0;
+    }
+    .water-fill {
+      position: absolute; bottom: 0; left: 0; right: 0; height: 0%;
+      background: linear-gradient(180deg, #38bdf8, #0284c7);
+      transition: height 0.45s ease, background 0.3s ease;
+    }
+    .tank-line {
+      position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(255,255,255,0.35);
+      font-size: 0.62rem; color: rgba(255,255,255,0.7); padding-left: 4px; pointer-events: none;
+    }
+    .line-warn   { border-color: rgba(245,158,11,0.75); color: #fcd34d; }
+    .line-danger { border-color: rgba(239,68,68,0.8);  color: #fca5a5; }
+
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; flex: 1; }
+    .metric {
+      background: var(--card-alt); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+    }
+    .metric .lbl { font-size: 0.71rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+    .metric .val { font-size: 1.08rem; font-weight: 700; margin-top: 4px; color: #fff; }
+    .metric .hint { font-size: 0.7rem; color: var(--muted); margin-top: 2px; }
+
+    .pills-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      font-size: 0.72rem; padding: 3px 9px; border-radius: 6px;
+      background: var(--card-alt); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill.on   { color: #86efac; border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.08); }
+    .pill.info { color: #7dd3fc; border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.08); }
+    .pill.warn { color: #fcd34d; border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.1); }
+
+    .panel {
+      background: var(--card-alt); border: 1px solid var(--border); border-radius: 13px; padding: 14px;
+      display: flex; flex-direction: column; gap: 11px;
+    }
+    .panel h3 { margin: 0; font-size: 0.88rem; color: var(--siaga); font-weight: 600; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .slider-row { display: flex; align-items: center; gap: 10px; }
+    .slider-row input[type="range"] { flex: 1; padding: 0; accent-color: var(--siaga); }
+    .cfg-inputs input { width: 78px; padding: 6px 8px; font-size: 0.82rem; }
+    .cfg-lbl { font-size: 0.76rem; color: var(--muted); }
+
+    .log-box {
+      max-width: 1240px; margin: 20px auto 0;
+      background: #050811; border: 1px solid var(--border); border-radius: 13px;
+      padding: 12px 16px; font-family: Consolas, 'Courier New', monospace; font-size: 0.8rem;
+      height: 170px; overflow-y: auto; color: #93c5fd; line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>🌊 Flood Monitor Multi-MCU — FloodLink v3</h1>
+    <div class="sub">ESP32-S3 Master + 2× Arduino Nano Slave • Komunikasi 2 Arah MQTT WebSockets</div>
+  </div>
+  <div class="conn-bar">
+    <select id="hostPreset" class="host-quick" onchange="applyHostPreset(this.value)" title="Pilih cepat target Broker">
+      <option value="">⚡ Pilih Target...</option>
+      <option value="localhost">Laptop Sendiri (localhost)</option>
+      <option value="auto">Otomatis dari URL Browser</option>
+      <option value="custom">IP Laptop Lain / LAN Manual</option>
+    </select>
+    <input id="wsHost" list="hostHistory" value="" placeholder="localhost atau IP Broker (mis. 192.168.x.x)" style="width:205px" />
+    <datalist id="hostHistory">
+      <option value="localhost">Broker di Laptop Ini</option>
+      <option value="127.0.0.1">Loopback Lokal (127.0.0.1)</option>
+    </datalist>
+    <input id="wsPort" type="number" value="9001" placeholder="Port WS" style="width:78px" min="1" max="65535" />
+    <button id="btnConnect" class="btn-primary" onclick="toggleConnect()">Hubungkan MQTT</button>
+    <span id="mqttBadge" class="badge b-OFFLINE">MQTT TERPUTUS</span>
+    <span id="masterBadge" class="badge b-OFFLINE">MASTER OFFLINE</span>
+  </div>
+</header>
+
+<div class="grid" id="nodesGrid"></div>
+<div class="log-box" id="logBox">[SIAGA] Pastikan broker Mosquitto berjalan di port 1883 &amp; 9001, lalu klik Hubungkan MQTT.</div>
+
+<script>
+let client = null;
+const STORAGE_HOST_KEY = 'floodlink_broker_host';
+const STORAGE_PORT_KEY = 'floodlink_broker_port';
+const STORAGE_HIST_KEY = 'floodlink_broker_history';
+
+function detectDefaultBrokerHost() {
+  // 1. Prioritas parameter URL, contoh: index.html?broker=192.168.1.96&port=9001
+  const params = new URLSearchParams(window.location.search);
+  const queryBroker = (params.get('broker') || params.get('host') || params.get('ip') || '').trim();
+  if (queryBroker) return queryBroker;
+
+  // 2. Jika dibuka lewat HTTP server (misal Live Server / http://192.168.x.x:5500 dari laptop lain),
+  //    otomatis gunakan hostname dari URL tersebut
+  const pageHost = (window.location.hostname || '').trim();
+  if (window.location.protocol.startsWith('http') && pageHost && pageHost !== 'localhost' && pageHost !== '127.0.0.1') {
+    return pageHost;
+  }
+
+  // 3. Gunakan IP/host terakhir yang pernah disimpan di browser ini
+  const savedHost = (localStorage.getItem(STORAGE_HOST_KEY) || '').trim();
+  if (savedHost) return savedHost;
+
+  // 4. Default paling aman jika dibuka langsung via file:// di laptop yang menjalankan Mosquitto
+  return pageHost || 'localhost';
+}
+
+function detectDefaultBrokerPort() {
+  const params = new URLSearchParams(window.location.search);
+  const queryPort = (params.get('port') || '').trim();
+  if (queryPort) return queryPort;
+  return (localStorage.getItem(STORAGE_PORT_KEY) || '9001').trim();
+}
+
+function updateHostHistory(newHost) {
+  let list = [];
+  try {
+    list = JSON.parse(localStorage.getItem(STORAGE_HIST_KEY) || '[]');
+  } catch (_) { list = []; }
+  if (newHost && !['localhost', '127.0.0.1'].includes(newHost) && !list.includes(newHost)) {
+    list.unshift(newHost);
+    list = list.slice(0, 6);
+    localStorage.setItem(STORAGE_HIST_KEY, JSON.stringify(list));
+  }
+  const dl = document.getElementById('hostHistory');
+  if (!dl) return;
+  dl.innerHTML = `
+    <option value="localhost">Broker di Laptop Ini (localhost)</option>
+    <option value="127.0.0.1">Loopback Lokal (127.0.0.1)</option>
+    ${list.map(ip => `<option value="${ip}">Riwayat IP Broker</option>`).join('')}
+  `;
+}
+
+function applyHostPreset(mode) {
+  const hostInput = document.getElementById('wsHost');
+  if (mode === 'localhost') {
+    hostInput.value = 'localhost';
+  } else if (mode === 'auto') {
+    const pageHost = (window.location.hostname || '').trim();
+    hostInput.value = pageHost || 'localhost';
+  } else if (mode === 'custom') {
+    hostInput.value = '';
+    hostInput.focus();
+    return;
+  }
+  if (mode && client && client.connected) {
+    client.end(true, () => toggleConnect());
+  }
+}
+
+function initBrokerInputs() {
+  const hostInput = document.getElementById('wsHost');
+  const portInput = document.getElementById('wsPort');
+  hostInput.value = detectDefaultBrokerHost();
+  portInput.value = detectDefaultBrokerPort();
+  updateHostHistory('');
+
+  // Tekan Enter di kolom IP atau Port langsung menghubungkan / reconnect
+  const onEnter = (e) => {
+    if (e.key === 'Enter') {
+      if (client && client.connected) {
+        client.end(true, () => toggleConnect());
+      } else {
+        toggleConnect();
+      }
+    }
+  };
+  hostInput.addEventListener('keydown', onEnter);
+  portInput.addEventListener('keydown', onEnter);
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('autoconnect') === '1' || params.get('broker') || params.get('ip')) {
+    toggleConnect();
+  }
+}
+
+function appendLog(msg) {
+  const box = document.getElementById('logBox');
+  const time = new Date().toLocaleTimeString('id-ID');
+  const item = document.createElement('div');
+  item.textContent = `[${time}] ${msg}`;
+  box.appendChild(item);
+  box.scrollTop = box.scrollHeight;
+}
+
+function createSlaveCard(id) {
+  return `
+  <div class="card" id="card-${id}">
+    <div class="card-head">
+      <div>
+        <strong style="font-size:1.1rem">Node Slave ${id} (Arduino Nano ${id})</strong>
+        <div class="sub" id="meta-${id}">Menunggu sambungan telemetri dari Master...</div>
+      </div>
+      <div class="badges-wrap">
+        <span id="mode-${id}" class="badge b-OFFLINE">SIAGA</span>
+        <span id="state-${id}" class="badge b-OFFLINE">OFFLINE</span>
+      </div>
+    </div>
+
+    <div class="water-section">
+      <div class="tank">
+        <div class="water-fill" id="fill-${id}"></div>
+        <div class="tank-line line-danger" id="lineDanger-${id}" style="bottom:60%">Bahaya</div>
+        <div class="tank-line line-warn" id="lineWarn-${id}" style="bottom:30%">Waspada</div>
+      </div>
+      <div class="metrics">
+        <div class="metric">
+          <div class="lbl">Tinggi Air</div>
+          <div class="val" id="h-${id}">--</div>
+          <div class="hint" id="hHint-${id}">Menunggu data</div>
+        </div>
+        <div class="metric">
+          <div class="lbl">Jarak Pantul ToF</div>
+          <div class="val" id="d-${id}">--</div>
+          <div class="hint" id="dHint-${id}">Sensor jarak laser</div>
+        </div>
+        <div class="metric">
+          <div class="lbl">Kelembapan</div>
+          <div class="val" id="rh-${id}">--</div>
+          <div class="hint">Udara relatif</div>
+        </div>
+        <div class="metric">
+          <div class="lbl">Suhu Udara</div>
+          <div class="val" id="t-${id}">--</div>
+          <div class="hint">Sensor lingkungan</div>
+        </div>
+        <div class="metric">
+          <div class="lbl">Tekanan Udara</div>
+          <div class="val" id="p-${id}">--</div>
+          <div class="hint">Barometrik</div>
+        </div>
+        <div class="metric">
+          <div class="lbl">Potensio A0 / A1</div>
+          <div class="val" id="pot-${id}">0% / 0%</div>
+          <div class="hint">Tinggi / RH</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pills-bar" id="pills-${id}">
+      <span class="pill">Sensor Jarak: Siaga</span>
+      <span class="pill">Lingkungan: Siaga</span>
+      <span class="pill">LCD 16x2: Siaga</span>
+      <span class="pill">Buzzer: Tenang</span>
+    </div>
+
+    <div class="panel">
+      <h3>🎛️ Kendali Mode &amp; Simulasi 2 Arah (FloodLink v3 → Slave ${id})</h3>
+      <div class="row">
+        <button id="btnM0-${id}" class="btn-subtle" onclick="sendCmd(${id}, 'MODE=0')">Mode Sensor Fisik</button>
+        <button id="btnM1-${id}" class="btn-subtle" onclick="sendCmd(${id}, 'MODE=1')">Mode Potensiometer</button>
+        <button id="btnM2-${id}" class="btn-primary" onclick="sendCmd(${id}, 'MODE=2')">Mode Simulasi Web</button>
+      </div>
+
+      <div class="slider-row">
+        <span style="width:125px;font-size:.82rem">Tinggi: <b id="simHVal-${id}">200</b> mm</span>
+        <input type="range" id="simH-${id}" min="0" max="500" value="200"
+               oninput="document.getElementById('simHVal-${id}').textContent=this.value" />
+      </div>
+      <div class="slider-row">
+        <span style="width:125px;font-size:.82rem">Lembap: <b id="simRhVal-${id}">75</b> %</span>
+        <input type="range" id="simRh-${id}" min="0" max="100" value="75"
+               oninput="document.getElementById('simRhVal-${id}').textContent=this.value" />
+      </div>
+
+      <div class="row">
+        <button class="btn-primary" onclick="sendSimulation(${id})">Terapkan Simulasi</button>
+        <button class="btn-warn" onclick="sendCmd(${id}, 'MUTE=30')">Senyapkan 30d</button>
+        <button class="btn-subtle" onclick="sendCmd(${id}, 'MUTE=0')">Aktifkan Suara</button>
+        <button class="btn-subtle" onclick="sendCmd(${id}, 'CAL=1')">Kalibrasi Dasar (D0)</button>
+      </div>
+
+      <div class="row">
+        <button class="btn-danger" onclick="sendCmd(${id}, 'BUZZ=1')">Uji Buzzer Nyala</button>
+        <button class="btn-subtle" onclick="sendCmd(${id}, 'BUZZ=2')">Buzzer Senyap</button>
+        <button class="btn-ok" onclick="sendCmd(${id}, 'BUZZ=0')">Buzzer Otomatis</button>
+      </div>
+
+      <div class="row cfg-inputs" style="padding-top:4px;border-top:1px solid #1e293b">
+        <span class="cfg-lbl">D0:</span>
+        <input type="number" id="cfgD0-${id}" value="500" min="100" max="2000" />
+        <span class="cfg-lbl">Waspada:</span>
+        <input type="number" id="cfgW-${id}" value="150" min="10" max="1900" />
+        <span class="cfg-lbl">Bahaya:</span>
+        <input type="number" id="cfgB-${id}" value="300" min="20" max="1980" />
+        <button class="btn-subtle" onclick="sendThresholds(${id})">Simpan Batas</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+document.getElementById('nodesGrid').innerHTML = createSlaveCard(1) + createSlaveCard(2);
+
+function setBadge(elId, label, badgeClass) {
+  const el = document.getElementById(elId);
+  el.textContent = label;
+  el.className = 'badge ' + badgeClass;
+}
+
+function toggleConnect() {
+  if (client) {
+    const wasConnected = client.connected;
+    client.end(true);
+    client = null;
+    setBadge('mqttBadge', 'MQTT TERPUTUS', 'b-OFFLINE');
+    setBadge('masterBadge', 'MASTER OFFLINE', 'b-OFFLINE');
+    document.getElementById('btnConnect').textContent = 'Hubungkan MQTT';
+    if (wasConnected) {
+      appendLog('Koneksi ke broker diputuskan oleh pengguna.');
+      return;
+    }
+  }
+
+  let host = document.getElementById('wsHost').value.trim();
+  let port = document.getElementById('wsPort').value.trim() || '9001';
+  if (!host) {
+    host = detectDefaultBrokerHost();
+    document.getElementById('wsHost').value = host;
+  }
+
+  // Izinkan pengguna menempelkan ws://192.168.x.x:9001 atau 192.168.x.x:9001 secara langsung
+  host = host.replace(/^wss?:\/\//i, '').replace(/\/.*$/, '');
+  if (host.includes(':')) {
+    const parts = host.split(':');
+    host = parts[0];
+    if (parts[1]) {
+      port = parts[1];
+      document.getElementById('wsPort').value = port;
+    }
+    document.getElementById('wsHost').value = host;
+  }
+
+  localStorage.setItem(STORAGE_HOST_KEY, host);
+  localStorage.setItem(STORAGE_PORT_KEY, port);
+  updateHostHistory(host);
+
+  const wsPct = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  const wsUrl = `${wsPct}://${host}:${port}`;
+  appendLog(`Menghubungkan ke broker WebSocket ${wsUrl} ...`);
+  document.getElementById('btnConnect').textContent = 'Batal / Putuskan';
+
+  client = mqtt.connect(wsUrl, { reconnectPeriod: 3000 });
+
+  client.on('connect', () => {
+    setBadge('mqttBadge', 'MQTT TERHUBUNG', 'b-AMAN');
+    document.getElementById('btnConnect').textContent = 'Putuskan';
+    client.subscribe([
+      'banjir/master/status',
+      'banjir/master/ack',
+      'banjir/slave1/telemetry',
+      'banjir/slave2/telemetry'
+    ]);
+    appendLog('Berhasil terhubung ke Mosquitto! Mendengarkan telemetri & konfirmasi FloodLink v3.');
+  });
+
+  client.on('close', () => {
+    setBadge('mqttBadge', 'MQTT TERPUTUS', 'b-OFFLINE');
+    setBadge('masterBadge', 'MASTER OFFLINE', 'b-OFFLINE');
+    document.getElementById('btnConnect').textContent = 'Hubungkan MQTT';
+  });
+
+  client.on('error', (err) => {
+    appendLog(`Gangguan koneksi (${wsUrl}): ${err && err.message ? err.message : 'Periksa IP Broker & pastikan Mosquitto menyala'}`);
+  });
+
+  client.on('offline', () => {
+    appendLog('Koneksi broker sedang siaga menunggu jaringan...');
+  });
+
+  client.on('message', (topic, payload) => {
+    try {
+      const data = JSON.parse(payload.toString());
+      if (topic === 'banjir/master/status') {
+        if (data.online) {
+          setBadge('masterBadge', `MASTER AKTIF (${data.ip || ''})`, 'b-AMAN');
+        } else {
+          setBadge('masterBadge', 'MASTER OFFLINE', 'b-OFFLINE');
+        }
+      } else if (topic === 'banjir/master/ack') {
+        appendLog(`Konfirmasi Slave ${data.slave}: ${data.ack}`);
+      } else if (topic === 'banjir/slave1/telemetry') {
+        renderSlaveTelemetry(1, data);
+      } else if (topic === 'banjir/slave2/telemetry') {
+        renderSlaveTelemetry(2, data);
+      }
+    } catch (_) {
+      appendLog(`Info pesan (${topic}): ${payload.toString()}`);
+    }
+  });
+}
+
+function renderSlaveTelemetry(id, d) {
+  if (!d.online) {
+    setBadge(`state-${id}`, 'OFFLINE', 'b-OFFLINE');
+    setBadge(`mode-${id}`, 'BELUM TERHUBUNG', 'b-OFFLINE');
+    document.getElementById(`meta-${id}`).textContent = 'Node belum mengirim paket telemetri ke Master';
+    document.getElementById(`h-${id}`).textContent = '--';
+    document.getElementById(`hHint-${id}`).textContent = 'Node tidak aktif';
+    document.getElementById(`d-${id}`).textContent = '--';
+    document.getElementById(`dHint-${id}`).textContent = 'Menunggu koneksi';
+    document.getElementById(`rh-${id}`).textContent = '--';
+    document.getElementById(`t-${id}`).textContent = '--';
+    document.getElementById(`p-${id}`).textContent = '--';
+    document.getElementById(`fill-${id}`).style.height = '0%';
+    return;
+  }
+
+  const st = d.state || 'SIAGA';
+  setBadge(`state-${id}`, st, `b-${st}`);
+  setBadge(`mode-${id}`, d.mode || 'SENSOR', 'b-SIAGA');
+
+  // Sorot tombol mode yang sedang aktif
+  for (let m = 0; m <= 2; m++) {
+    const btn = document.getElementById(`btnM${m}-${id}`);
+    if (btn) btn.classList.toggle('btn-active-mode', d.mode_id === m);
+  }
+
+  const d0   = (d.cfg && d.cfg.d0_mm) ? d.cfg.d0_mm : 500;
+  const warn = (d.cfg && d.cfg.warn_mm) ? d.cfg.warn_mm : 150;
+  const dang = (d.cfg && d.cfg.danger_mm) ? d.cfg.danger_mm : 300;
+
+  const pinInfo = (d.rx_pin >= 0) ? `RX:GPIO${d.rx_pin} / TX:GPIO${d.tx_pin}` : `Kanal ${d.uart_ch >= 0 ? d.uart_ch + 1 : '-'}`;
+  document.getElementById(`meta-${id}`).textContent =
+    `${pinInfo} • Dasar D0: ${d0} mm | Waspada: ${warn} mm | Bahaya: ${dang} mm`;
+
+  // Tampilan Tinggi Air & Jarak tanpa kata "ERROR"
+  if (st === 'SIAGA') {
+    document.getElementById(`h-${id}`).textContent = 'Siaga';
+    document.getElementById(`hHint-${id}`).textContent = 'Menunggu pemindaian';
+  } else {
+    document.getElementById(`h-${id}`).textContent = d.height_mm !== null ? `${d.height_mm} mm` : '0 mm';
+    document.getElementById(`hHint-${id}`).textContent =
+      d.dist_state === 'TANPA_OBJEK' ? 'Wadah kosong / kering' : `Dari tinggi maks ${d0} mm`;
+  }
+
+  if (d.dist_state === 'TANPA_OBJEK') {
+    document.getElementById(`d-${id}`).textContent = 'Tanpa Objek';
+    document.getElementById(`dHint-${id}`).textContent = 'Di luar jangkauan pantul';
+  } else if (d.dist_state === 'MEMINDAI') {
+    document.getElementById(`d-${id}`).textContent = 'Memindai...';
+    document.getElementById(`dHint-${id}`).textContent = 'Menyiapkan sensor jarak';
+  } else {
+    document.getElementById(`d-${id}`).textContent = d.distance_mm !== null ? `${d.distance_mm} mm` : 'Siaga';
+    document.getElementById(`dHint-${id}`).textContent = 'Objek permukaan terdeteksi';
+  }
+
+  document.getElementById(`rh-${id}`).textContent  = d.humidity_pct !== null ? `${d.humidity_pct} %` : 'Siaga';
+  document.getElementById(`t-${id}`).textContent   = d.temp_c !== null ? `${d.temp_c} °C` : 'Siaga';
+  document.getElementById(`p-${id}`).textContent   = d.pressure_hpa !== null ? `${d.pressure_hpa} hPa` : 'Siaga';
+  document.getElementById(`pot-${id}`).textContent = `${d.pot1_pct ?? 0}% / ${d.pot2_pct ?? 0}%`;
+
+  // Perbarui indikator status perangkat keras tanpa label error
+  const tofLabel = !d.tof_ready ? 'Sensor Jarak: Memindai'
+                 : d.obj_detected ? 'Sensor Jarak: Objek Terukur'
+                 : 'Sensor Jarak: Ruang Kosong';
+  const tofCls   = !d.tof_ready ? 'info' : 'on';
+
+  document.getElementById(`pills-${id}`).innerHTML = `
+    <span class="pill ${tofCls}">${tofLabel}</span>
+    <span class="pill ${d.env_ready ? 'on' : 'info'}">Lingkungan: ${d.env_ready ? 'Aktif' : 'Memindai'}</span>
+    <span class="pill ${d.lcd_ready ? 'on' : 'info'}">LCD 16x2: ${d.lcd_ready ? 'Siap' : 'Siaga'}</span>
+    <span class="pill ${d.buzzer_on ? 'warn' : ''}">Buzzer: ${d.buzzer_on ? 'Berbunyi' : 'Tenang'}${d.muted ? ' (Senyap)' : ''}</span>
+  `;
+
+  // Perbarui animasi tinggi air & garis batas tangki
+  document.getElementById(`simH-${id}`).max = d0;
+  document.getElementById(`lineWarn-${id}`).style.bottom   = Math.min(95, (warn / d0) * 100) + '%';
+  document.getElementById(`lineDanger-${id}`).style.bottom = Math.min(96, (dang / d0) * 100) + '%';
+
+  const fill = document.getElementById(`fill-${id}`);
+  const pct = (st !== 'SIAGA' && d.height_mm !== null)
+            ? Math.min(100, Math.max(0, (d.height_mm / d0) * 100))
+            : 0;
+  fill.style.height = pct + '%';
+  fill.style.background = st === 'BAHAYA'  ? 'linear-gradient(180deg,#f87171,#dc2626)'
+                        : st === 'WASPADA' ? 'linear-gradient(180deg,#fbbf24,#d97706)'
+                        : 'linear-gradient(180deg,#38bdf8,#0284c7)';
+}
+
+function sendCmd(id, kvCmd) {
+  if (!client || !client.connected) {
+    alert('Silakan klik Hubungkan MQTT terlebih dahulu.');
+    return;
+  }
+  const topic = `banjir/slave${id}/cmd`;
+  client.publish(topic, kvCmd);
+  appendLog(`Kirim [${topic}] -> ${kvCmd}`);
+}
+
+function sendSimulation(id) {
+  const h  = document.getElementById(`simH-${id}`).value;
+  const rh = document.getElementById(`simRh-${id}`).value;
+  sendCmd(id, `SIM=${h},${rh}`);
+}
+
+function sendThresholds(id) {
+  const d0 = parseInt(document.getElementById(`cfgD0-${id}`).value, 10);
+  const w  = parseInt(document.getElementById(`cfgW-${id}`).value, 10);
+  const b  = parseInt(document.getElementById(`cfgB-${id}`).value, 10);
+  if (!(d0 >= 100 && w >= 10 && w < b && b <= d0 - 20)) {
+    alert('Pastikan urutan nilai valid: 10 <= Waspada < Bahaya <= (D0 - 20).');
+    return;
+  }
+  sendCmd(id, `CFG=${d0},${w},${b},1`);
+}
+
+initBrokerInputs();
+</script>
+</body>
+</html>
